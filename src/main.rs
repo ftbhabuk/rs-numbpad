@@ -1,19 +1,37 @@
 //! rs-numbpad — a tiny Rust driver for the ASUS NumberPad 2.0 (UX3402ZA).
 //!
-//! Milestone 1: prove we can control the backlight from Rust.
-//! Later milestones will add `touchpad` (reading finger coordinates) and
-//! `keyboard` (emitting fake keypresses via uinput).
+//! Usage:
+//!   cargo run              watch raw touchpad coordinates (milestone 2)
+//!   cargo run -- blink     blink the LEDs (milestone 1)
 
 mod backlight;
+mod touchpad;
 
 fn main() {
-    println!("rs-numbpad — milestone 1: backlight blink");
+    let mode = std::env::args().nth(1).unwrap_or_else(|| "watch".into());
 
-    if let Err(error) = backlight::blink() {
-        eprintln!("Backlight error: {error}");
-        eprintln!("Tip: make sure /dev/hidraw0 exists and is accessible.");
+    let result = match mode.as_str() {
+        "watch" => {
+            println!("rs-numbpad — milestone 2: touchpad coordinates");
+            touchpad::watch()
+        }
+        "blink" => {
+            println!("rs-numbpad — milestone 1: backlight blink");
+            backlight::blink()
+        }
+        "raw" => {
+            println!("rs-numbpad — debug: raw events");
+            touchpad::watch_raw()
+        }
+        other => {
+            eprintln!("Unknown mode '{other}'. Use 'watch', 'raw', or 'blink'.");
+            std::process::exit(2);
+        }
+    };
+
+    if let Err(error) = result {
+        eprintln!("Error: {error}");
+        eprintln!("Hint: stop the Python driver before testing this binary.");
         std::process::exit(1);
     }
-
-    println!("Done.");
 }

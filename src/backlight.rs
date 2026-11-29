@@ -48,13 +48,7 @@ pub fn set_backlight(level: u8) -> io::Result<()> {
 
     // SAFETY: `report` is a live 5-byte buffer, and the ioctl request code
     // encodes that exact length, so the kernel will not write past it.
-    let result = unsafe {
-        libc::ioctl(
-            file.as_raw_fd(),
-            HIDIOCSFEATURE_5,
-            report.as_mut_ptr(),
-        )
-    };
+    let result = unsafe { libc::ioctl(file.as_raw_fd(), HIDIOCSFEATURE_5, report.as_mut_ptr()) };
 
     if result < 0 {
         return Err(io::Error::last_os_error());

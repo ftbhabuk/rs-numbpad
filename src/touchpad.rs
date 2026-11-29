@@ -1,14 +1,153 @@
-//! MILESTONE 2 & 3 — not implemented yet.
+//! Milestone 2: read raw multitouch coordinates from the ELAN touchpad.
 //!
-//! Planned responsibilities:
-//!   * open `/dev/input/event10` (the ELAN touchpad, `04F3:31B9`)
-//!   * read `EV_ABS` `ABS_MT_SLOT`, `ABS_MT_POSITION_X`, `ABS_MT_POSITION_Y`
-//!   * track up to 5 simultaneous fingers
-//!   * convert raw coordinates into grid cells from the `up5401ea` layout
+//! We do NOT call `grab()` here — this milestone is only an observer. The
+//! Python driver normally grabs the device, so stop it before running this:
 //!
-//! Crate we will use: `evdev`.
+//! ```bash
+//! systemctl --user stop asus_numberpad_driver@bbook.service
+//! cargo run
+//! ```
 //!
-//! Hardware facts observed on this machine:
-//!   touchpad x range: 0..=3880
-//!   touchpad y range: 0..=2299
-//!   numpad active area after offsets: x 200..=3680, y 200..=2219
+//! The output is one compact line per touch frame, showing each active finger
+//! slot with its (x, y) coordinates, e.g.:
+//!
+//! ```text
+//! s0(1234,567)
+//! s0(1240,572) s1(300,1800)
+//! ```
+
+use std::io;
+
+use evdev::{Device, EventType};
+
+/// Exact kernel device name on the UX3402ZA.
+const TOUCHPAD_NAME: &str = "ASUE140D:00 04F3:31B9 Touchpad";
+
+// Raw ABS event codes from linux/input-event-codes.h.
+const ABS_MT_SLOT: u16 = 47;
+const ABS_MT_POSITION_X: u16 = 53;
+const ABS_MT_POSITION_Y: u16 = 54;
+const ABS_MT_TRACKING_ID: u16 = 57;
+
+// Raw SYN event codes.
+const SYN_REPORT: u16 = 0;
+const SYN_DROPPED: u16 = 3;
+
+const MAX_SLOTS: usize = 5;
+
+/// Find the touchpad by name instead of hardcoding `/dev/input/event10`,
+/// because event numbers can change after a reboot or device rescan.
+pub fn find_touchpad() -> io::Result<Device> {
+    for (path, device) in evdev::enumerate() {
+        if device.name() == Some(TOUCHPAD_NAME) {
+            println!("Found touchpad: {} ({})", path.display(), TOUCHPAD_NAME);
+            return Ok(device);
+        }
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "touchpad with the expected name was not found",
+    ))
+}
+
+/// Debug mode: print every raw event, and grab the device like the Python driver does.
+pub fn watch_raw() -> io::Result<()> {
+    let mut device = find_touchpad()?;
+    device.grab()?;
+    println!("RAW MODE (device grabbed) — every event below:");
+
+    // `fetch_events()` only drains the currently buffered block; call it in
+    // an outer loop so we keep waiting for new frames.
+    loop {
+        for event in device.fetch_events()? {
+            println!(
+                "type={:?} code={} value={}",
+                event.event_type(),
+                event.code(),
+                event.value()
+            );
+        }
+    }
+
+    #[allow(unreachable_code)]
+    Ok(())
+}
+
+/// Watch finger movement until Ctrl-C.
+pub fn watch() -> io::Result<()> {
+    let mut device = find_touchpad()?;
+
+    println!("Watching coordinates — move your finger on the touchpad.");
+    println!("Press Ctrl-C to quit.");
+
+    // Each slot is `None` (finger lifted) or `Some((x, y))`.
+    let mut slots: [Option<(i32, i32)>; MAX_SLOTS] = [None; MAX_SLOTS];
+    let mut last_printed: [Option<(i32, i32)>; MAX_SLOTS] = [None; MAX_SLOTS];
+    let mut current_slot: usize = 0;
+
+    // `fetch_events` blocks until events arrive and transparently handles
+    // SYN_DROPPED by injecting synthetic events to resynchronize state.
+    // IMPORTANT: `fetch_events()` drains only one buffered block and then its
+    // iterator ends. The outer loop is what keeps the watcher alive and
+    // blocks waiting for the next frame.
+    loop {
+        for event in device.fetch_events()? {
+            let kind = event.event_type();
+            let code = event.code();
+            let value = event.value();
+
+            if kind == EventType::ABSOLUTE {
+                match code {
+                    ABS_MT_SLOT => {
+                        if value >= 0 && (value as usize) < MAX_SLOTS {
+                            current_slot = value as usize;
+                        }
+                    }
+                    ABS_MT_POSITION_X | ABS_MT_POSITION_Y => {
+                        let (x, y) = slots[current_slot].unwrap_or((0, 0));
+                        slots[current_slot] = Some(if code == ABS_MT_POSITION_X {
+                            (value, y)
+                        } else {
+                            (x, value)
+                        });
+                    }
+                    ABS_MT_TRACKING_ID => {
+                        // -1 means this finger was lifted.
+                        if value == -1 {
+                            slots[current_slot] = None;
+                        }
+                    }
+                    _ => {}
+                }
+            } else if kind == EventType::SYNCHRONIZATION {
+                match code {
+                    SYN_REPORT => {
+                        // A SYN_REPORT closes one frame: now the slot values are
+                        // consistent, so it is safe to print them.
+                        if slots != last_printed {
+                            let active: Vec<String> = slots
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(index, slot)| {
+                                    slot.map(|(x, y)| format!("s{index}({x},{y})"))
+                                })
+                                .collect();
+
+                            if !active.is_empty() {
+                                println!("{}", active.join(" "));
+                            }
+
+                            last_printed = slots;
+                        }
+                    }
+                    SYN_DROPPED => println!("[SYN_DROPPED] kernel dropped events, resynced"),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    #[allow(unreachable_code)]
+    Ok(())
+}

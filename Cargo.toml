@@ -6,3 +6,4 @@ description = "A tiny, purpose-built Rust driver for the ASUS NumberPad 2.0 on t
 
 [dependencies]
 libc = "0.2"
+evdev = "0.13.2"
