@@ -8,3 +8,14 @@ description = "A tiny, purpose-built Rust driver for the ASUS NumberPad 2.0 on t
 libc = "0.2"
 evdev = "0.13.2"
 uinput = "0.1.3"
+
+[features]
+default = []
+# Debug-only modes (blink / raw / verify). Not compiled into the daily driver.
+debug-tools = []
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"

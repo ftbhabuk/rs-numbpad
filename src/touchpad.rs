@@ -31,7 +31,6 @@ const ABS_MT_POSITION_Y: u16 = 54;
 const ABS_MT_TRACKING_ID: u16 = 57;
 
 // Raw SYN event codes.
-const SYN_REPORT: u16 = 0;
 const SYN_DROPPED: u16 = 3;
 
 const MAX_SLOTS: usize = 5;
@@ -87,6 +86,7 @@ pub fn find_touchpad() -> io::Result<Device> {
 }
 
 /// Debug mode: print every raw event, and grab the device like the Python driver does.
+#[cfg(feature = "debug-tools")]
 pub fn watch_raw() -> io::Result<()> {
     let mut device = find_touchpad()?;
     device.grab()?;
@@ -109,6 +109,7 @@ pub fn watch_raw() -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "debug-tools")]
 /// Listen to our own virtual keyboard and print the injected key events.
 /// This proves the uinput events actually reach the kernel.
 pub fn verify_virtual_keyboard() -> io::Result<()> {
@@ -149,7 +150,6 @@ pub fn watch(
 
     // Each slot is `None` (finger lifted) or `Some((x, y))`.
     let mut slots: [Option<(i32, i32)>; MAX_SLOTS] = [None; MAX_SLOTS];
-    let mut last_printed: [Option<(i32, i32)>; MAX_SLOTS] = [None; MAX_SLOTS];
     let mut current_slot: usize = 0;
     // Position captured when BTN_TOUCH goes down; used when it goes up.
     let mut tap_start: Option<(i32, i32)> = None;
@@ -178,15 +178,15 @@ pub fn watch(
     loop {
         for event in device.fetch_events()? {
             // While the top-left icon is held, cycle brightness every 0.2s.
-            if let Some((started, origin)) = top_left_hold {
-                if started.elapsed().as_secs_f64() >= config.brightness_step_secs {
-                    level_index = (level_index + 1) % levels.len();
-                    match crate::backlight::set_backlight(levels[level_index]) {
-                        Ok(()) => println!("BRIGHTNESS -> 0x{:02x}", levels[level_index]),
-                        Err(error) => eprintln!("backlight error: {error}"),
-                    }
-                    top_left_hold = Some((Instant::now(), origin));
+            if let Some((started, origin)) = top_left_hold
+                && started.elapsed().as_secs_f64() >= config.brightness_step_secs
+            {
+                level_index = (level_index + 1) % levels.len();
+                match crate::backlight::set_backlight(levels[level_index]) {
+                    Ok(()) => println!("BRIGHTNESS -> 0x{:02x}", levels[level_index]),
+                    Err(error) => eprintln!("backlight error: {error}"),
                 }
+                top_left_hold = Some((Instant::now(), origin));
             }
 
             let kind = event.event_type();
@@ -222,10 +222,11 @@ pub fn watch(
                     // Finger down: remember where it landed.
                     tap_start =
                         slots[current_slot].or_else(|| slots.iter().flatten().copied().next());
-                    if let Some(pos) = tap_start {
-                        if pos.0 < ICON_SIZE && pos.1 < ICON_SIZE {
-                            top_left_hold = Some((Instant::now(), pos));
-                        }
+                    if let Some(pos) = tap_start
+                        && pos.0 < ICON_SIZE
+                        && pos.1 < ICON_SIZE
+                    {
+                        top_left_hold = Some((Instant::now(), pos));
                     }
                 } else if value == 0 {
                     // Finger up: resolve the tap into a grid key.
@@ -249,21 +250,18 @@ pub fn watch(
                                 }
                             }
                             "TOP_LEFT_ICON" => {
-                                if let Some((started, _)) = top_left_hold.take() {
-                                    if started.elapsed().as_secs_f64() < config.brightness_step_secs
-                                    {
-                                        level_index = (level_index + 1) % levels.len();
-                                        if active {
-                                            match crate::backlight::set_backlight(
-                                                levels[level_index],
-                                            ) {
-                                                Ok(()) => println!(
-                                                    "  BRIGHTNESS -> 0x{:02x}",
-                                                    levels[level_index]
-                                                ),
-                                                Err(error) => {
-                                                    eprintln!("  backlight error: {error}")
-                                                }
+                                if let Some((started, _)) = top_left_hold.take()
+                                    && started.elapsed().as_secs_f64() < config.brightness_step_secs
+                                {
+                                    level_index = (level_index + 1) % levels.len();
+                                    if active {
+                                        match crate::backlight::set_backlight(levels[level_index]) {
+                                            Ok(()) => println!(
+                                                "  BRIGHTNESS -> 0x{:02x}",
+                                                levels[level_index]
+                                            ),
+                                            Err(error) => {
+                                                eprintln!("  backlight error: {error}")
                                             }
                                         }
                                     }
@@ -278,30 +276,8 @@ pub fn watch(
                         }
                     }
                 }
-            } else if kind == EventType::SYNCHRONIZATION {
-                match code {
-                    SYN_REPORT => {
-                        // A SYN_REPORT closes one frame: now the slot values are
-                        // consistent, so it is safe to print them.
-                        if slots != last_printed {
-                            let active: Vec<String> = slots
-                                .iter()
-                                .enumerate()
-                                .filter_map(|(index, slot)| {
-                                    slot.map(|(x, y)| format!("s{index}({x},{y})"))
-                                })
-                                .collect();
-
-                            if !active.is_empty() {
-                                println!("{}", active.join(" "));
-                            }
-
-                            last_printed = slots;
-                        }
-                    }
-                    SYN_DROPPED => println!("[SYN_DROPPED] kernel dropped events, resynced"),
-                    _ => {}
-                }
+            } else if kind == EventType::SYNCHRONIZATION && code == SYN_DROPPED {
+                eprintln!("[SYN_DROPPED] kernel dropped events, resynced");
             }
         }
     }

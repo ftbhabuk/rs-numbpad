@@ -21,7 +21,9 @@
 use std::fs::OpenOptions;
 use std::io;
 use std::os::fd::AsRawFd;
+#[cfg(feature = "debug-tools")]
 use std::thread;
+#[cfg(feature = "debug-tools")]
 use std::time::Duration;
 
 /// HIDIOCSFEATURE with a 5-byte payload.
@@ -71,7 +73,8 @@ pub fn deactivate() -> io::Result<()> {
     set_backlight(OFF)
 }
 
-/// Milestone 1: turn the LEDs on, wait, then turn them off.
+#[cfg(feature = "debug-tools")]
+/// Debug only: turn the LEDs on, wait, then turn them off.
 /// This is our first tangible proof that Rust can talk to the hardware.
 pub fn blink() -> io::Result<()> {
     println!("NumberPad: turning LEDs ON (level 0x01)...");

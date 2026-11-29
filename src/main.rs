@@ -1,8 +1,12 @@
 //! rs-numbpad — a tiny Rust driver for the ASUS NumberPad 2.0 (UX3402ZA).
 //!
 //! Usage:
-//!   cargo run              watch raw touchpad coordinates (milestone 2)
-//!   cargo run -- blink     blink the LEDs (milestone 1)
+//!   rs-numbpad             watch the touchpad (normal mode, used by the service)
+//!
+//! Debug modes are opt-in at build time:
+//!   cargo run --features debug-tools -- blink
+//!   cargo run --features debug-tools -- raw
+//!   cargo run --features debug-tools -- verify
 
 mod backlight;
 mod config;
@@ -30,20 +34,23 @@ fn main() {
                 }
             }
         }
+        #[cfg(feature = "debug-tools")]
         "blink" => {
-            println!("rs-numbpad — milestone 1: backlight blink");
+            println!("rs-numbpad — debug: backlight blink");
             backlight::blink()
         }
+        #[cfg(feature = "debug-tools")]
         "raw" => {
             println!("rs-numbpad — debug: raw events");
             touchpad::watch_raw()
         }
+        #[cfg(feature = "debug-tools")]
         "verify" => {
-            println!("rs-numbpad — verify virtual keyboard");
+            println!("rs-numbpad — debug: verify virtual keyboard");
             touchpad::verify_virtual_keyboard()
         }
         other => {
-            eprintln!("Unknown mode '{other}'. Use 'watch', 'raw', or 'blink'.");
+            eprintln!("Unknown mode '{other}'. Use 'watch'.");
             std::process::exit(2);
         }
     };
