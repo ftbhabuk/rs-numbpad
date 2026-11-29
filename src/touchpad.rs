@@ -108,8 +108,36 @@ pub fn watch_raw() -> io::Result<()> {
     Ok(())
 }
 
-/// Watch finger movement until Ctrl-C.
-pub fn watch() -> io::Result<()> {
+/// Listen to our own virtual keyboard and print the injected key events.
+/// This proves the uinput events actually reach the kernel.
+pub fn verify_virtual_keyboard() -> io::Result<()> {
+    use std::thread;
+    use std::time::Duration;
+
+    let mut device = loop {
+        let found = evdev::enumerate().find(|(_, device)| device.name() == Some("rs-numbpad"));
+        if let Some((path, device)) = found {
+            println!("Found virtual keyboard: {}", path.display());
+            break device;
+        }
+        thread::sleep(Duration::from_millis(200));
+    };
+
+    println!("Listening for injected keys. Press Ctrl-C to quit.");
+    loop {
+        for event in device.fetch_events()? {
+            if event.event_type() == EventType::KEY && event.value() != 2 {
+                println!("INJECTED KEY code={} value={}", event.code(), event.value());
+            }
+        }
+    }
+
+    #[allow(unreachable_code)]
+    Ok(())
+}
+
+/// Watch finger movement until Ctrl-C, typing each tapped cell on `keyboard`.
+pub fn watch(keyboard: &mut crate::keyboard::VirtualKeyboard) -> io::Result<()> {
     let mut device = find_touchpad()?;
 
     println!("Watching coordinates and taps — tap cells on the NumberPad.");
@@ -164,7 +192,13 @@ pub fn watch() -> io::Result<()> {
                 } else if value == 0 {
                     // Finger up: resolve the tap into a grid key.
                     if let Some((x, y)) = tap_start.take() {
-                        println!("TAP ({x},{y}) -> {}", map_to_key(x, y));
+                        let name = map_to_key(x, y);
+                        println!("TAP ({x},{y}) -> {name}");
+                        match keyboard.tap(name) {
+                            Ok(true) => println!("  typed {name}"),
+                            Ok(false) => println!("  (no key bound for {name})"),
+                            Err(error) => eprintln!("  key injection failed: {error}"),
+                        }
                     }
                 }
             } else if kind == EventType::SYNCHRONIZATION {

@@ -5,6 +5,7 @@
 //!   cargo run -- blink     blink the LEDs (milestone 1)
 
 mod backlight;
+mod keyboard;
 mod touchpad;
 
 fn main() {
@@ -12,8 +13,14 @@ fn main() {
 
     let result = match mode.as_str() {
         "watch" => {
-            println!("rs-numbpad — milestone 2: touchpad coordinates");
-            touchpad::watch()
+            println!("rs-numbpad — milestone 4: touchpad → virtual keyboard");
+            match keyboard::VirtualKeyboard::new() {
+                Ok(mut keyboard) => touchpad::watch(&mut keyboard),
+                Err(error) => {
+                    eprintln!("Could not create virtual keyboard: {error}");
+                    std::process::exit(1);
+                }
+            }
         }
         "blink" => {
             println!("rs-numbpad — milestone 1: backlight blink");
@@ -22,6 +29,10 @@ fn main() {
         "raw" => {
             println!("rs-numbpad — debug: raw events");
             touchpad::watch_raw()
+        }
+        "verify" => {
+            println!("rs-numbpad — verify virtual keyboard");
+            touchpad::verify_virtual_keyboard()
         }
         other => {
             eprintln!("Unknown mode '{other}'. Use 'watch', 'raw', or 'blink'.");
