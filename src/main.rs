@@ -18,7 +18,7 @@ fn main() {
 
     let result = match mode.as_str() {
         "watch" => {
-            println!("rs-numbpad — milestone 4: touchpad → virtual keyboard");
+            println!("rs-numbpad — listening for NumberPad taps");
             let config = match config::load() {
                 Ok(config) => config,
                 Err(error) => {
@@ -57,7 +57,7 @@ fn main() {
 
     if let Err(error) = result {
         eprintln!("Error: {error}");
-        eprintln!("Hint: stop the Python driver before testing this binary.");
+        eprintln!("Hint: check that no other process has grabbed the touchpad.");
         std::process::exit(1);
     }
 }

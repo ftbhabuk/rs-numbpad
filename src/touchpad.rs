@@ -1,20 +1,9 @@
-//! Milestone 2: read raw multitouch coordinates from the ELAN touchpad.
+//! Touchpad side of the driver: find the ELAN device, track multitouch slots,
+//! map taps onto the `up5401ea` grid, and handle the two corner icons.
 //!
-//! We do NOT call `grab()` here — this milestone is only an observer. The
-//! Python driver normally grabs the device, so stop it before running this:
-//!
-//! ```bash
-//! systemctl --user stop asus_numberpad_driver@bbook.service
-//! cargo run
-//! ```
-//!
-//! The output is one compact line per touch frame, showing each active finger
-//! slot with its (x, y) coordinates, e.g.:
-//!
-//! ```text
-//! s0(1234,567)
-//! s0(1240,572) s1(300,1800)
-//! ```
+//! Coordinates arrive as `ABS_MT_*` events over evdev. A tap is bracketed by
+//! `BTN_TOUCH` down/up. The device is not grabbed — an evdev grab would stop
+//! the compositor from receiving normal pointer events.
 
 use std::io;
 use std::time::Instant;
@@ -38,7 +27,7 @@ const MAX_SLOTS: usize = 5;
 // Key events from linux/input-event-codes.h.
 const BTN_TOUCH: u16 = 330; // 0x14a
 
-// `up5401ea` grid geometry, measured by the Python driver on this machine.
+// `up5401ea` grid geometry.
 const MINX: i32 = 200;
 const MAXX: i32 = 3680;
 const MINY: i32 = 200;
@@ -85,7 +74,7 @@ pub fn find_touchpad() -> io::Result<Device> {
     ))
 }
 
-/// Debug mode: print every raw event, and grab the device like the Python driver does.
+/// Debug mode: grab the device and print every raw event.
 #[cfg(feature = "debug-tools")]
 pub fn watch_raw() -> io::Result<()> {
     let mut device = find_touchpad()?;
@@ -145,16 +134,13 @@ pub fn watch(
 ) -> io::Result<()> {
     let mut device = find_touchpad()?;
 
-    println!("Watching coordinates and taps — tap cells on the NumberPad.");
-    println!("Press Ctrl-C to quit.");
-
     // Each slot is `None` (finger lifted) or `Some((x, y))`.
     let mut slots: [Option<(i32, i32)>; MAX_SLOTS] = [None; MAX_SLOTS];
     let mut current_slot: usize = 0;
     // Position captured when BTN_TOUCH goes down; used when it goes up.
     let mut tap_start: Option<(i32, i32)> = None;
 
-    // Milestone 5 state, seeded from the config file.
+    // Runtime state, seeded from the config file.
     let levels: [u8; 8] = [0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48];
     let mut level_index = levels
         .iter()
@@ -177,7 +163,7 @@ pub fn watch(
     // blocks waiting for the next frame.
     loop {
         for event in device.fetch_events()? {
-            // While the top-left icon is held, cycle brightness every 0.2s.
+            // While the top-left icon is held, cycle brightness at the configured interval.
             if let Some((started, origin)) = top_left_hold
                 && started.elapsed().as_secs_f64() >= config.brightness_step_secs
             {

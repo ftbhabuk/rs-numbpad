@@ -1,14 +1,13 @@
-//! Milestone 6: small human-readable config file.
+//! Tiny config loader for `~/.config/rs-numbpad/config.toml`.
 //!
-//! Stored at `~/.config/rs-numbpad/config.toml`. A default file is created
-//! automatically on first run. Keys are simple `key = value` lines; `#` starts
-//! a comment. No external crate needed.
+//! A documented default file is written on first run. The format is
+//! `key = value` with `#` comments; no external crate needed.
 
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-/// Settings mirrored from the tuned Python driver.
+/// Driver settings.
 pub struct Config {
     /// Seconds between brightness steps while the top-left icon is held.
     pub brightness_step_secs: f64,

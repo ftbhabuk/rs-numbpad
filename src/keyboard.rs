@@ -1,7 +1,7 @@
-//! Milestone 4: emit keypresses through a virtual kernel keyboard (uinput).
+//! Virtual keyboard created through `/dev/uinput`.
 //!
-//! From the compositor's point of view this is indistinguishable from a real
-//! keyboard plugged into the laptop, so no app-specific support is needed.
+//! The compositor sees an ordinary keyboard device, so no application-specific
+//! support is needed.
 
 use std::io;
 
