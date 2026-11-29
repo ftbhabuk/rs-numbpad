@@ -9,20 +9,15 @@ Rust driver for the NumberPad built into the ASUS Zenbook UX3402ZA trackpad.
 Tap the top-right corner to light up the printed keypad, then type on it like a
 normal keyboard.
 
-## Features
+## Prerequisites
 
-- Top-right tap toggles the keypad and its LEDs
-- Printed cells send real keypresses through a virtual keyboard
-- Top-left tap steps brightness; holding it cycles continuously
-- Small config file, created automatically on first run
-- Runs as a systemd user service
+| Distro | Packages |
+| --- | --- |
+| Arch | `pacman -S rust cargo` |
+| Debian / Ubuntu | `apt install rustc cargo udev` |
+| Fedora | `dnf install rust cargo systemd` |
 
-## How it works
-
-evdev reads finger positions, uinput creates a keyboard that applications see as
-real, and a HID feature report over hidraw controls the LEDs. Activation needs
-`0x60` (unlock) and `0x01` (on) before the brightness level — sending only the
-level leaves the LEDs dark.
+Load the virtual input module once: `sudo modprobe uinput`.
 
 ## Hardware
 
