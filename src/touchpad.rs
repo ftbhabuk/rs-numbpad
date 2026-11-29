@@ -35,6 +35,40 @@ const SYN_DROPPED: u16 = 3;
 
 const MAX_SLOTS: usize = 5;
 
+// Key events from linux/input-event-codes.h.
+const BTN_TOUCH: u16 = 330; // 0x14a
+
+// `up5401ea` grid geometry, measured by the Python driver on this machine.
+const MINX: i32 = 200;
+const MAXX: i32 = 3680;
+const MINY: i32 = 200;
+const MAXY: i32 = 2219;
+const ICON_SIZE: i32 = 250;
+
+const KEYS: [[&str; 5]; 4] = [
+    ["7", "8", "9", "SLASH", "BACKSPACE"],
+    ["4", "5", "6", "ASTERISK", "BACKSPACE"],
+    ["1", "2", "3", "MINUS", "PERCENT"],
+    ["0", "PERIOD", "RETURN", "PLUS", "EQUAL"],
+];
+
+/// Translate a touch position into the key printed at that spot.
+fn map_to_key(x: i32, y: i32) -> &'static str {
+    if x < ICON_SIZE && y < ICON_SIZE {
+        return "TOP_LEFT_ICON";
+    }
+    if x > MAXX - ICON_SIZE && y < ICON_SIZE {
+        return "TOP_RIGHT_ICON";
+    }
+    if x <= MINX || x >= MAXX || y <= MINY || y >= MAXY {
+        return "OFFSET_AREA";
+    }
+
+    let column = ((x - MINX) * 5 / (MAXX - MINX)) as usize;
+    let row = ((y - MINY) * 4 / (MAXY - MINY)) as usize;
+    KEYS[row.min(3)][column.min(4)]
+}
+
 /// Find the touchpad by name instead of hardcoding `/dev/input/event10`,
 /// because event numbers can change after a reboot or device rescan.
 pub fn find_touchpad() -> io::Result<Device> {
@@ -78,13 +112,15 @@ pub fn watch_raw() -> io::Result<()> {
 pub fn watch() -> io::Result<()> {
     let mut device = find_touchpad()?;
 
-    println!("Watching coordinates — move your finger on the touchpad.");
+    println!("Watching coordinates and taps — tap cells on the NumberPad.");
     println!("Press Ctrl-C to quit.");
 
     // Each slot is `None` (finger lifted) or `Some((x, y))`.
     let mut slots: [Option<(i32, i32)>; MAX_SLOTS] = [None; MAX_SLOTS];
     let mut last_printed: [Option<(i32, i32)>; MAX_SLOTS] = [None; MAX_SLOTS];
     let mut current_slot: usize = 0;
+    // Position captured when BTN_TOUCH goes down; used when it goes up.
+    let mut tap_start: Option<(i32, i32)> = None;
 
     // `fetch_events` blocks until events arrive and transparently handles
     // SYN_DROPPED by injecting synthetic events to resynchronize state.
@@ -119,6 +155,17 @@ pub fn watch() -> io::Result<()> {
                         }
                     }
                     _ => {}
+                }
+            } else if kind == EventType::KEY && code == BTN_TOUCH {
+                if value == 1 {
+                    // Finger down: remember where it landed.
+                    tap_start =
+                        slots[current_slot].or_else(|| slots.iter().flatten().copied().next());
+                } else if value == 0 {
+                    // Finger up: resolve the tap into a grid key.
+                    if let Some((x, y)) = tap_start.take() {
+                        println!("TAP ({x},{y}) -> {}", map_to_key(x, y));
+                    }
                 }
             } else if kind == EventType::SYNCHRONIZATION {
                 match code {
