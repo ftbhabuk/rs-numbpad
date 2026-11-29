@@ -1,0 +1,8 @@
+[package]
+name = "rs-numbpad"
+version = "0.1.0"
+edition = "2024"
+description = "A tiny, purpose-built Rust driver for the ASUS NumberPad 2.0 on the Zenbook UX3402ZA"
+
+[dependencies]
+libc = "0.2"
