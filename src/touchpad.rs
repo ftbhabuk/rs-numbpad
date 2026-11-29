@@ -17,6 +17,7 @@
 //! ```
 
 use std::io;
+use std::time::Instant;
 
 use evdev::{Device, EventType};
 
@@ -150,6 +151,13 @@ pub fn watch(keyboard: &mut crate::keyboard::VirtualKeyboard) -> io::Result<()> 
     // Position captured when BTN_TOUCH goes down; used when it goes up.
     let mut tap_start: Option<(i32, i32)> = None;
 
+    // Milestone 5 state.
+    let levels: [u8; 8] = [0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48];
+    let mut level_index: usize = 0;
+    let mut active = false;
+    let mut top_left_hold: Option<(Instant, (i32, i32))> = None;
+    // Last known coordinate, kept even after a slot is cleared on finger-up.
+
     // `fetch_events` blocks until events arrive and transparently handles
     // SYN_DROPPED by injecting synthetic events to resynchronize state.
     // IMPORTANT: `fetch_events()` drains only one buffered block and then its
@@ -157,6 +165,18 @@ pub fn watch(keyboard: &mut crate::keyboard::VirtualKeyboard) -> io::Result<()> 
     // blocks waiting for the next frame.
     loop {
         for event in device.fetch_events()? {
+            // While the top-left icon is held, cycle brightness every 0.2s.
+            if let Some((started, origin)) = top_left_hold {
+                if started.elapsed().as_secs_f64() >= 0.2 {
+                    level_index = (level_index + 1) % levels.len();
+                    match crate::backlight::set_backlight(levels[level_index]) {
+                        Ok(()) => println!("BRIGHTNESS -> 0x{:02x}", levels[level_index]),
+                        Err(error) => eprintln!("backlight error: {error}"),
+                    }
+                    top_left_hold = Some((Instant::now(), origin));
+                }
+            }
+
             let kind = event.event_type();
             let code = event.code();
             let value = event.value();
@@ -170,11 +190,12 @@ pub fn watch(keyboard: &mut crate::keyboard::VirtualKeyboard) -> io::Result<()> 
                     }
                     ABS_MT_POSITION_X | ABS_MT_POSITION_Y => {
                         let (x, y) = slots[current_slot].unwrap_or((0, 0));
-                        slots[current_slot] = Some(if code == ABS_MT_POSITION_X {
+                        let updated = if code == ABS_MT_POSITION_X {
                             (value, y)
                         } else {
                             (x, value)
-                        });
+                        };
+                        slots[current_slot] = Some(updated);
                     }
                     ABS_MT_TRACKING_ID => {
                         // -1 means this finger was lifted.
@@ -189,15 +210,58 @@ pub fn watch(keyboard: &mut crate::keyboard::VirtualKeyboard) -> io::Result<()> 
                     // Finger down: remember where it landed.
                     tap_start =
                         slots[current_slot].or_else(|| slots.iter().flatten().copied().next());
+                    if let Some(pos) = tap_start {
+                        if pos.0 < ICON_SIZE && pos.1 < ICON_SIZE {
+                            top_left_hold = Some((Instant::now(), pos));
+                        }
+                    }
                 } else if value == 0 {
                     // Finger up: resolve the tap into a grid key.
                     if let Some((x, y)) = tap_start.take() {
                         let name = map_to_key(x, y);
                         println!("TAP ({x},{y}) -> {name}");
-                        match keyboard.tap(name) {
-                            Ok(true) => println!("  typed {name}"),
-                            Ok(false) => println!("  (no key bound for {name})"),
-                            Err(error) => eprintln!("  key injection failed: {error}"),
+
+                        match name {
+                            "TOP_RIGHT_ICON" => {
+                                active = !active;
+                                let result = if active {
+                                    crate::backlight::activate(levels[level_index])
+                                } else {
+                                    crate::backlight::deactivate()
+                                };
+                                match result {
+                                    Ok(()) => {
+                                        println!("  numpad {}", if active { "ON" } else { "OFF" })
+                                    }
+                                    Err(error) => eprintln!("  backlight error: {error}"),
+                                }
+                            }
+                            "TOP_LEFT_ICON" => {
+                                if let Some((started, _)) = top_left_hold.take() {
+                                    if started.elapsed().as_secs_f64() < 0.2 {
+                                        level_index = (level_index + 1) % levels.len();
+                                        if active {
+                                            match crate::backlight::set_backlight(
+                                                levels[level_index],
+                                            ) {
+                                                Ok(()) => println!(
+                                                    "  BRIGHTNESS -> 0x{:02x}",
+                                                    levels[level_index]
+                                                ),
+                                                Err(error) => {
+                                                    eprintln!("  backlight error: {error}")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            _ if active => match keyboard.tap(name) {
+                                Ok(true) => println!("  typed {name}"),
+                                Ok(false) => println!("  (no key bound for {name})"),
+                                Err(error) => eprintln!("  key injection failed: {error}"),
+                            },
+                            _ => println!("  (numpad inactive — tap the top-right icon first)"),
                         }
                     }
                 }

@@ -32,6 +32,7 @@ const HIDRAW_PATH: &str = "/dev/hidraw0";
 /// Backlight values used by the existing Python driver's `up5401ea` layout.
 pub const OFF: u8 = 0x00;
 pub const ON: u8 = 0x01;
+pub const UNLOCK: u8 = 0x60;
 #[allow(dead_code)] // used by the brightness milestone
 pub const LEVEL_MIN: u8 = 0x41;
 #[allow(dead_code)] // used by the brightness milestone
@@ -55,6 +56,19 @@ pub fn set_backlight(level: u8) -> io::Result<()> {
     }
 
     Ok(())
+}
+
+/// Activate the NumberPad: both 0x60 (unlock) and 0x01 (on) are required
+/// before a brightness level will actually light the LEDs.
+pub fn activate(level: u8) -> io::Result<()> {
+    set_backlight(UNLOCK)?;
+    set_backlight(ON)?;
+    set_backlight(level)
+}
+
+/// Deactivate the NumberPad.
+pub fn deactivate() -> io::Result<()> {
+    set_backlight(OFF)
 }
 
 /// Milestone 1: turn the LEDs on, wait, then turn them off.
