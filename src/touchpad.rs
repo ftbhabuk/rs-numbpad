@@ -138,7 +138,10 @@ pub fn verify_virtual_keyboard() -> io::Result<()> {
 }
 
 /// Watch finger movement until Ctrl-C, typing each tapped cell on `keyboard`.
-pub fn watch(keyboard: &mut crate::keyboard::VirtualKeyboard) -> io::Result<()> {
+pub fn watch(
+    keyboard: &mut crate::keyboard::VirtualKeyboard,
+    config: &crate::config::Config,
+) -> io::Result<()> {
     let mut device = find_touchpad()?;
 
     println!("Watching coordinates and taps — tap cells on the NumberPad.");
@@ -151,12 +154,21 @@ pub fn watch(keyboard: &mut crate::keyboard::VirtualKeyboard) -> io::Result<()> 
     // Position captured when BTN_TOUCH goes down; used when it goes up.
     let mut tap_start: Option<(i32, i32)> = None;
 
-    // Milestone 5 state.
+    // Milestone 5 state, seeded from the config file.
     let levels: [u8; 8] = [0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48];
-    let mut level_index: usize = 0;
-    let mut active = false;
+    let mut level_index = levels
+        .iter()
+        .position(|level| *level == config.default_level)
+        .unwrap_or(levels.len() - 1);
+    let mut active = config.start_active;
     let mut top_left_hold: Option<(Instant, (i32, i32))> = None;
-    // Last known coordinate, kept even after a slot is cleared on finger-up.
+
+    if active {
+        match crate::backlight::activate(levels[level_index]) {
+            Ok(()) => println!("Numpad ON at startup (0x{:02x})", levels[level_index]),
+            Err(error) => eprintln!("Startup backlight error: {error}"),
+        }
+    }
 
     // `fetch_events` blocks until events arrive and transparently handles
     // SYN_DROPPED by injecting synthetic events to resynchronize state.
@@ -167,7 +179,7 @@ pub fn watch(keyboard: &mut crate::keyboard::VirtualKeyboard) -> io::Result<()> 
         for event in device.fetch_events()? {
             // While the top-left icon is held, cycle brightness every 0.2s.
             if let Some((started, origin)) = top_left_hold {
-                if started.elapsed().as_secs_f64() >= 0.2 {
+                if started.elapsed().as_secs_f64() >= config.brightness_step_secs {
                     level_index = (level_index + 1) % levels.len();
                     match crate::backlight::set_backlight(levels[level_index]) {
                         Ok(()) => println!("BRIGHTNESS -> 0x{:02x}", levels[level_index]),
@@ -238,7 +250,8 @@ pub fn watch(keyboard: &mut crate::keyboard::VirtualKeyboard) -> io::Result<()> 
                             }
                             "TOP_LEFT_ICON" => {
                                 if let Some((started, _)) = top_left_hold.take() {
-                                    if started.elapsed().as_secs_f64() < 0.2 {
+                                    if started.elapsed().as_secs_f64() < config.brightness_step_secs
+                                    {
                                         level_index = (level_index + 1) % levels.len();
                                         if active {
                                             match crate::backlight::set_backlight(

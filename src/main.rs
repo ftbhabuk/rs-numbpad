@@ -5,6 +5,7 @@
 //!   cargo run -- blink     blink the LEDs (milestone 1)
 
 mod backlight;
+mod config;
 mod keyboard;
 mod touchpad;
 
@@ -14,8 +15,15 @@ fn main() {
     let result = match mode.as_str() {
         "watch" => {
             println!("rs-numbpad — milestone 4: touchpad → virtual keyboard");
+            let config = match config::load() {
+                Ok(config) => config,
+                Err(error) => {
+                    eprintln!("Could not load config: {error}");
+                    std::process::exit(1);
+                }
+            };
             match keyboard::VirtualKeyboard::new() {
-                Ok(mut keyboard) => touchpad::watch(&mut keyboard),
+                Ok(mut keyboard) => touchpad::watch(&mut keyboard, &config),
                 Err(error) => {
                     eprintln!("Could not create virtual keyboard: {error}");
                     std::process::exit(1);
