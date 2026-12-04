@@ -137,23 +137,48 @@ pub fn watch(
     // Each slot is `None` (finger lifted) or `Some((x, y))`.
     let mut slots: [Option<(i32, i32)>; MAX_SLOTS] = [None; MAX_SLOTS];
     let mut current_slot: usize = 0;
-    // Position captured when BTN_TOUCH goes down; used when it goes up.
-    let mut tap_start: Option<(i32, i32)> = None;
+    // Where each finger landed; consumed on BTN_TOUCH up. Capturing per slot
+    // avoids a stale/palm coordinate being typed when several fingers move.
+    let mut tap_starts: [Option<(i32, i32)>; MAX_SLOTS] = [None; MAX_SLOTS];
+    let mut last_motion_slot: usize = 0;
 
-    // Runtime state, seeded from the config file.
+    // Runtime state, seeded from the config file. `active` only changes when
+    // the hardware accepted the matching backlight command, so typing can
+    // never run while the display is dark.
     let levels: [u8; 8] = [0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48];
     let mut level_index = levels
         .iter()
         .position(|level| *level == config.default_level)
         .unwrap_or(levels.len() - 1);
-    let mut active = config.start_active;
+    let mut active = false;
     let mut top_left_hold: Option<(Instant, (i32, i32))> = None;
 
-    if active {
-        match crate::backlight::activate(levels[level_index]) {
-            Ok(()) => println!("Numpad ON at startup (0x{:02x})", levels[level_index]),
-            Err(error) => eprintln!("Startup backlight error: {error}"),
+    // Reconcile the LEDs with the config at startup. A stale lit display from
+    // a previous run (or firmware) must not disagree with our `active` flag.
+    let startup_result = if config.start_active {
+        crate::backlight::activate(levels[level_index])
+    } else {
+        crate::backlight::deactivate()
+    };
+    match startup_result {
+        Ok(()) => {
+            active = config.start_active;
+            println!(
+                "Numpad {} at startup (0x{:02x})",
+                if active { "ON" } else { "OFF" },
+                levels[level_index]
+            );
         }
+        Err(error) => eprintln!("Startup backlight error: {error} — typing stays disabled"),
+    }
+
+    // Diagnostic: the kernel can tell us the level actually set. Informational
+    // only — if the report is unsupported, command success remains the source
+    // of truth for `active`.
+    match crate::backlight::current_level() {
+        Ok(Some(level)) => println!("Backlight reports level 0x{level:02x}"),
+        Ok(None) => println!("Backlight readback not supported by this firmware"),
+        Err(error) => eprintln!("Backlight readback unavailable: {error}"),
     }
 
     // `fetch_events` blocks until events arrive and transparently handles
@@ -164,7 +189,10 @@ pub fn watch(
     loop {
         for event in device.fetch_events()? {
             // While the top-left icon is held, cycle brightness at the configured interval.
+            // Only while active: writing a level while the pad is off could light
+            // the LEDs without `active` ever becoming true.
             if let Some((started, origin)) = top_left_hold
+                && active
                 && started.elapsed().as_secs_f64() >= config.brightness_step_secs
             {
                 level_index = (level_index + 1) % levels.len();
@@ -187,6 +215,7 @@ pub fn watch(
                         }
                     }
                     ABS_MT_POSITION_X | ABS_MT_POSITION_Y => {
+                        last_motion_slot = current_slot;
                         let (x, y) = slots[current_slot].unwrap_or((0, 0));
                         let updated = if code == ABS_MT_POSITION_X {
                             (value, y)
@@ -205,10 +234,18 @@ pub fn watch(
                 }
             } else if kind == EventType::KEY && code == BTN_TOUCH {
                 if value == 1 {
-                    // Finger down: remember where it landed.
-                    tap_start =
-                        slots[current_slot].or_else(|| slots.iter().flatten().copied().next());
-                    if let Some(pos) = tap_start
+                    // Finger down: snapshot every tracked finger. The slot
+                    // that moved last is the deliberate tap; the others are
+                    // ignored instead of being typed as phantom keys.
+                    for (slot, position) in slots.iter().enumerate() {
+                        tap_starts[slot] = *position;
+                    }
+                    if tap_starts.iter().all(Option::is_none)
+                        && let Some(position) = slots.iter().flatten().copied().next()
+                    {
+                        tap_starts[last_motion_slot] = Some(position);
+                    }
+                    if let Some(pos) = tap_starts[last_motion_slot]
                         && pos.0 < ICON_SIZE
                         && pos.1 < ICON_SIZE
                     {
@@ -216,23 +253,36 @@ pub fn watch(
                     }
                 } else if value == 0 {
                     // Finger up: resolve the tap into a grid key.
-                    if let Some((x, y)) = tap_start.take() {
+                    let tap_start = tap_starts[last_motion_slot]
+                        .or_else(|| tap_starts.iter().flatten().copied().next());
+                    tap_starts = [None; MAX_SLOTS];
+                    if let Some((x, y)) = tap_start {
                         let name = map_to_key(x, y);
                         println!("TAP ({x},{y}) -> {name}");
 
                         match name {
                             "TOP_RIGHT_ICON" => {
-                                active = !active;
-                                let result = if active {
+                                // Commit `active` only when the LEDs actually
+                                // obeyed. Flipping it on a failed write is what
+                                // produced typing with a dark display.
+                                let next = !active;
+                                let result = if next {
                                     crate::backlight::activate(levels[level_index])
                                 } else {
                                     crate::backlight::deactivate()
                                 };
                                 match result {
                                     Ok(()) => {
-                                        println!("  numpad {}", if active { "ON" } else { "OFF" })
+                                        active = next;
+                                        println!("  numpad {}", if active { "ON" } else { "OFF" });
                                     }
-                                    Err(error) => eprintln!("  backlight error: {error}"),
+                                    Err(error) => {
+                                        eprintln!("  backlight error: {error}");
+                                        eprintln!(
+                                            "  state unchanged ({}); no keys injected",
+                                            if active { "ON" } else { "OFF" }
+                                        );
+                                    }
                                 }
                             }
                             "TOP_LEFT_ICON" => {

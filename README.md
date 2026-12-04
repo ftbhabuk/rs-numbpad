@@ -92,6 +92,19 @@ Restart the service after editing.
 
 `%` is sent as Shift+5, so it assumes a US-style keyboard layout.
 
+## Troubleshooting
+
+If the printed keypad does not light up, check the service log:
+
+```bash
+journalctl --user -u rs-numbpad.service -n 50
+```
+
+Look for `Found NumberPad backlight: /dev/hidrawN`. The driver discovers the
+touchpad's hidraw node by its HID identity, so the `N` can change after a
+reboot or device rescan without any config change. Keys are injected only
+when the backlight command succeeds — a dark keypad never types numbers.
+
 ## Debug modes
 
 These are excluded from the normal build:
