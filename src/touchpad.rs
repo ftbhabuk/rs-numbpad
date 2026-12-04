@@ -128,6 +128,9 @@ pub fn verify_virtual_keyboard() -> io::Result<()> {
 }
 
 /// Watch finger movement until Ctrl-C, typing each tapped cell on `keyboard`.
+// Nested `if let` blocks are intentional: let-chains trip older rust-analyzer
+// versions used by some editors. Keep this file parseable by every toolchain.
+#[allow(clippy::collapsible_if)]
 pub fn watch(
     keyboard: &mut crate::keyboard::VirtualKeyboard,
     config: &crate::config::Config,
@@ -191,16 +194,15 @@ pub fn watch(
             // While the top-left icon is held, cycle brightness at the configured interval.
             // Only while active: writing a level while the pad is off could light
             // the LEDs without `active` ever becoming true.
-            if let Some((started, origin)) = top_left_hold
-                && active
-                && started.elapsed().as_secs_f64() >= config.brightness_step_secs
-            {
-                level_index = (level_index + 1) % levels.len();
-                match crate::backlight::set_backlight(levels[level_index]) {
-                    Ok(()) => println!("BRIGHTNESS -> 0x{:02x}", levels[level_index]),
-                    Err(error) => eprintln!("backlight error: {error}"),
+            if let Some((started, origin)) = top_left_hold {
+                if active && started.elapsed().as_secs_f64() >= config.brightness_step_secs {
+                    level_index = (level_index + 1) % levels.len();
+                    match crate::backlight::set_backlight(levels[level_index]) {
+                        Ok(()) => println!("BRIGHTNESS -> 0x{:02x}", levels[level_index]),
+                        Err(error) => eprintln!("backlight error: {error}"),
+                    }
+                    top_left_hold = Some((Instant::now(), origin));
                 }
-                top_left_hold = Some((Instant::now(), origin));
             }
 
             let kind = event.event_type();
@@ -240,16 +242,15 @@ pub fn watch(
                     for (slot, position) in slots.iter().enumerate() {
                         tap_starts[slot] = *position;
                     }
-                    if tap_starts.iter().all(Option::is_none)
-                        && let Some(position) = slots.iter().flatten().copied().next()
-                    {
-                        tap_starts[last_motion_slot] = Some(position);
+                    if tap_starts.iter().all(Option::is_none) {
+                        if let Some(position) = slots.iter().flatten().copied().next() {
+                            tap_starts[last_motion_slot] = Some(position);
+                        }
                     }
-                    if let Some(pos) = tap_starts[last_motion_slot]
-                        && pos.0 < ICON_SIZE
-                        && pos.1 < ICON_SIZE
-                    {
-                        top_left_hold = Some((Instant::now(), pos));
+                    if let Some(pos) = tap_starts[last_motion_slot] {
+                        if pos.0 < ICON_SIZE && pos.1 < ICON_SIZE {
+                            top_left_hold = Some((Instant::now(), pos));
+                        }
                     }
                 } else if value == 0 {
                     // Finger up: resolve the tap into a grid key.
@@ -286,18 +287,21 @@ pub fn watch(
                                 }
                             }
                             "TOP_LEFT_ICON" => {
-                                if let Some((started, _)) = top_left_hold.take()
-                                    && started.elapsed().as_secs_f64() < config.brightness_step_secs
-                                {
-                                    level_index = (level_index + 1) % levels.len();
-                                    if active {
-                                        match crate::backlight::set_backlight(levels[level_index]) {
-                                            Ok(()) => println!(
-                                                "  BRIGHTNESS -> 0x{:02x}",
-                                                levels[level_index]
-                                            ),
-                                            Err(error) => {
-                                                eprintln!("  backlight error: {error}")
+                                if let Some((started, _)) = top_left_hold.take() {
+                                    if started.elapsed().as_secs_f64() < config.brightness_step_secs
+                                    {
+                                        level_index = (level_index + 1) % levels.len();
+                                        if active {
+                                            match crate::backlight::set_backlight(
+                                                levels[level_index],
+                                            ) {
+                                                Ok(()) => println!(
+                                                    "  BRIGHTNESS -> 0x{:02x}",
+                                                    levels[level_index]
+                                                ),
+                                                Err(error) => {
+                                                    eprintln!("  backlight error: {error}")
+                                                }
                                             }
                                         }
                                     }
